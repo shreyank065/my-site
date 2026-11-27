@@ -51,3 +51,49 @@ jobs:
         with:
           name: site
           path: site/
+
+  # ───────────── 3. DEPLOY ─────────────
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: http://${{ vars.EC2_HOST }}
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    env:
+      HOST: ${{ vars.EC2_HOST }}
+      EC2_USER: ${{ vars.EC2_USER }}
+      WEB_ROOT: ${{ vars.WEB_ROOT }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: Get the built site
+        uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: site/
+
+      - name: Set up SSH key
+        env:
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$SSH_KEY" > ~/.ssh/ec2.pem
+          chmod 600 ~/.ssh/ec2.pem
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+
+      - name: Copy site to server
+        run: scp -i ~/.ssh/ec2.pem -r site/* "$EC2_USER@$HOST:$WEB_ROOT/"
+
+      - name: Reload nginx
+        run: ssh -i ~/.ssh/ec2.pem "$EC2_USER@$HOST" "sudo systemctl reload nginx"
+
+      - name: Check the live site
+        run: curl -sf "http://$HOST" | grep "$VERSION"
+
+      - name: Write summary
+        run: |
+          echo "### ✅ Deployed version $VERSION" >> $GITHUB_STEP_SUMMARY
+          echo "Live at: http://$HOST" >> $GITHUB_STEP_SUMMARY
