@@ -1,0 +1,53 @@
+name: CI/CD to EC2
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_name != 'main' }}
+
+jobs:
+  # ───────────── 1. TEST ─────────────
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check index.html exists
+        run: test -f site/index.html
+
+      - name: Check page has a title
+        run: grep -q "<title>" site/index.html
+
+      - name: Check version placeholder exists
+        run: grep -q "__VERSION__" site/index.html
+
+  # ───────────── 2. BUILD ─────────────
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create version number
+        id: ver
+        run: echo "version=1.0.${{ github.run_number }}" >> $GITHUB_OUTPUT
+
+      - name: Put version into the page
+        run: sed -i "s/__VERSION__/${{ steps.ver.outputs.version }}/" site/index.html
+
+      - name: Show the built page
+        run: cat site/index.html
+
+      - name: Save the built site
+        uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: site/
